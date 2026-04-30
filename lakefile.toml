@@ -1,0 +1,6 @@
+name = "lean-utf8-ordering"
+version = "0.1.0"
+defaultTargets = ["LeanUtf8Ordering"]
+
+[[lean_lib]]
+name = "LeanUtf8Ordering"
