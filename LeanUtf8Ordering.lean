@@ -1,5 +1,4 @@
-theorem rwListLT (x y : UInt8) : x :: xs < y :: ys ↔ x < y ∨ (x = y ∧ xs < ys) := List.cons_lex_cons_iff
-theorem ByteArray.toList_eq_data_toList (b : ByteArray) : b.toList = b.data.toList := by
+private theorem ByteArray.toList_eq_data_toList (b : ByteArray) : b.toList = b.data.toList := by
   cases b with | mk data
   cases data with | mk l
   unfold toList
@@ -21,26 +20,28 @@ theorem ByteArray.toList_eq_data_toList (b : ByteArray) : b.toList = b.data.toLi
     conv => enter [1, 2, 3]; rw [←List.reverse_reverse (l[i] :: _)]; simp
     grind
 
-@[simp]
-theorem ByteArray.toList_toByteArray (b : ByteArray) : b.toList.toByteArray = b := by
-  ext1
-  simp [ByteArray.toList_eq_data_toList]
-
-@[simp]
+@[local simp]
 theorem List.toByteArray_toList (l : List UInt8) : l.toByteArray.toList = l := by
   simp [ByteArray.toList_eq_data_toList]
 
-theorem List.Lex.append_left (R : α → α → Prop) {t₁ t₂} (h : Lex R t₁ t₂) : ∀ s, Lex R (s ++ t₁) (s ++ t₂)
+private theorem List.Lex.append_left (h : Lex r as bs) : ∀ s, Lex r (s ++ as) (s ++ bs)
   | [] => h
-  | _ :: l => cons (append_left R h l)
+  | _ :: l => cons (append_left h l)
 
--- theorem lex_cons_iff {a : UInt8} : (a :: l₁) < (a :: l₂) ↔ l₁ < l₂ := by grind [List.cons_lex_cons_iff]
-theorem nat_mod_lt_if_div_eq (a b : Nat) : a < b → a / m = b / m → a % m < b % m := by
-  intro hlt hdiv
-  rw [←(Nat.div_add_mod a m), ←(Nat.div_add_mod b m), hdiv] at hlt
-  simp at hlt
-  exact hlt
-theorem utf8CPOrdered (x y : Char) : x < y → String.utf8EncodeChar x ++ xs < String.utf8EncodeChar y ++ ys := by
+private inductive StrictLex [LT α] : (as : List α) → (bs : List α) → Prop
+  | rel (h : a < b) : StrictLex (a :: as) (b :: bs)
+  | cons (h : StrictLex as bs) : StrictLex (a :: as) (a :: bs)
+
+private theorem StrictLex.cons_iff [LT α] [LE α] [Std.LawfulOrderLT α] {x : α} : StrictLex (x :: as) (x :: bs) ↔ StrictLex as bs := by
+  grind [Std.LawfulOrderLT.lt_iff, StrictLex]
+
+private theorem StrictLex.append_right [LT α] {as bs cs ds : List α} : StrictLex as bs → as ++ cs < bs ++ ds := by
+  intro h
+  induction h
+  case rel => apply List.Lex.rel; assumption
+  case cons => apply List.Lex.cons; assumption
+
+private theorem utf8CPOrdered (x y : Char) : x < y → StrictLex (String.utf8EncodeChar x) (String.utf8EncodeChar y) := by
   intro h
   have ⟨x, hx⟩ := x
   have ⟨y, hy⟩ := y
@@ -48,21 +49,18 @@ theorem utf8CPOrdered (x y : Char) : x < y → String.utf8EncodeChar x ++ xs < S
   have ⟨y, hy'⟩ := y
   unfold String.utf8EncodeChar
   simp [UInt32.isValidChar, Nat.isValidChar] at hx hy
-  have hx : x < 1114112 := by omega
-  have hy : y < 1114112 := by omega
+  have hx : x < 0x110000 := by omega
+  have hy : y < 0x110000 := by omega
   simp! only [LT.lt, Char.lt] at h
   simp at *
-  rename_i a b c d e f g h
-  clear a b c d e f g h hx' hy'
   repeat' split
-  any_goals (exfalso; grind only)
-  all_goals simp
-  all_goals try (
-    apply List.Lex.rel
-    simp! only [LT.lt, instLTUInt8, UInt8.lt]
+  any_goals
+    -- clear simpler goals
+    apply StrictLex.rel
+    simp! only [LT.lt, UInt8.lt]
     simp +arith
-    grind only
-  )
+    omega
+  -- break down multi-byte cases
   rotate_right
   by_cases x / 262144 = y / 262144
   by_cases x / 4096 = y / 4096
@@ -72,23 +70,14 @@ theorem utf8CPOrdered (x y : Char) : x < y → String.utf8EncodeChar x ++ xs < S
   by_cases x / 64 = y / 64
   rotate_right
   by_cases x / 64 = y / 64
-  all_goals simp_all
-  all_goals apply List.Lex.rel
-  all_goals simp! only [LT.lt, instLTUInt8, UInt8.lt]
-  all_goals simp +arith
-  all_goals repeat rw [Nat.mod_eq_of_lt (b := 256) (by grind only)]
-  all_goals simp +arith
-  · grind => lia
-  · grind => lia
-  · grind => lia
-  · apply nat_mod_lt_if_div_eq <;> grind => lia
-  · grind => lia
-  · grind => lia
-  · apply nat_mod_lt_if_div_eq <;> grind => lia
-  · apply nat_mod_lt_if_div_eq <;> grind => lia
-  · grind => lia
+  all_goals
+    simp_all [StrictLex.cons_iff]
+    apply StrictLex.rel
+    simp! only [LT.lt, UInt8.lt]
+    simp +arith
+    omega
 
-theorem utf8OrderedFwd (x y : String) : x < y → x.toUTF8.toList < y.toUTF8.toList := by
+private theorem utf8OrderedFwd (x y : String) : x < y → x.toUTF8.toList < y.toUTF8.toList := by
   simp! only [LT.lt, String.instLT]
   simp
   intro h
@@ -99,15 +88,18 @@ theorem utf8OrderedFwd (x y : String) : x < y → x.toUTF8.toList < y.toUTF8.toL
   simp
   induction h with
   | nil =>
-    simp! [String.utf8EncodeChar]
-    repeat' split
-    all_goals apply List.nil_lt_cons
+    rename_i a l
+    suffices [] ≠ String.utf8EncodeChar a by
+      false_or_by_contra
+      simp_all
+    grind [String.utf8EncodeChar]
   | cons _ ih =>
     simp
     apply List.Lex.append_left
     assumption
   | rel =>
     simp
+    apply StrictLex.append_right
     apply utf8CPOrdered
     assumption
 
@@ -115,10 +107,9 @@ theorem utf8Ordered (x y : String) : x < y ↔ x.toUTF8.toList < y.toUTF8.toList
   refine ⟨?_, ?_⟩
   · exact utf8OrderedFwd x y
   · intro h
-    by_cases x ≤ y
-    · grind
+    by_cases y < x
     · rename_i h2
-      simp at h2
-      grind [utf8OrderedFwd _ _ h2, List.lex_asymm]
+      grind [utf8OrderedFwd y x h2]
+    · grind
 
 #print axioms utf8Ordered
